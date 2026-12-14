@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DotGothic16&family=Kanit:wght@400;500&display=swap">
+<style>
+  :root{--bg:#141a3a;--bg2:#0f1430;--card:#1f2757;--line:#37428a;--ink:#e8ecff;--dim:#9aa6e0;--gold:#ffd76a}
+  *{box-sizing:border-box} html,body{height:100%;margin:0}
+  body{background:var(--bg);color:var(--ink);font:400 13.5px/1.4 Kanit,sans-serif;display:grid;grid-template-columns:1fr 390px;grid-template-rows:54px 1fr}
+  header{grid-column:1/3;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--line);background:var(--bg2)}
+  header input{max-width:300px;font-size:15px} #status{color:var(--dim);margin-right:auto;font-size:12.5px}
+  button,input,select,textarea{font:inherit;color:var(--ink)}
+  button{background:var(--card);border:1px solid var(--line);border-radius:7px;padding:5px 10px;cursor:pointer}
+  button:hover{border-color:var(--gold)} :focus-visible{outline:2px solid var(--gold);outline-offset:1px}
+  button.go{background:var(--gold);border-color:var(--gold);color:#1b1630;font-weight:500}
+  input,select,textarea{width:100%;background:var(--bg2);border:1px solid var(--line);border-radius:6px;padding:5px 8px}
+  input[type=checkbox]{width:auto} input[type=color]{padding:1px;height:30px}
+  main{display:flex;flex-direction:column;min-height:0;padding:14px;gap:10px}
+  #stageWrap{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;background:#080b1f;border-radius:10px;position:relative}
+  canvas{max-width:100%;max-height:100%;aspect-ratio:16/9;width:100%;height:auto;border-radius:4px}
+  canvas{touch-action:none} canvas.pick{cursor:crosshair;outline:2px dashed var(--gold)}
+  #hint{position:absolute;top:10px;left:50%;transform:translateX(-50%);background:var(--gold);color:#1b1630;border-radius:7px;padding:3px 12px;display:none;font-weight:500}
+  .tp{display:flex;align-items:center;gap:10px} .tp input{padding:0} #tm{font-variant-numeric:tabular-nums;color:var(--dim);min-width:92px;text-align:right}
+  aside{border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--bg2)}
+  .tabs{display:flex;border-bottom:1px solid var(--line)}
+  .tabs button{flex:1;border:0;border-radius:0;background:none;padding:10px;color:var(--dim)}
+  .tabs button.on{color:var(--ink);box-shadow:inset 0 -2px var(--gold)}
+  #side{flex:1;overflow:auto;padding:12px}
+  label{display:block;color:var(--dim);font-size:12px;margin-bottom:7px} label>*{margin-top:2px;color:var(--ink)}
+  label.chk{display:flex;gap:6px;align-items:center;color:var(--ink)} label.chk input{margin:0}
+  .g2{display:grid;grid-template-columns:1fr 1fr;gap:0 8px}
+  .st{border:1px solid var(--line);border-radius:9px;margin-bottom:7px;background:var(--card)}
+  .st.open{border-color:var(--gold)} .sh{display:flex;align-items:center;gap:8px;padding:7px 8px;cursor:pointer}
+  .sh .tm{font-size:11.5px;color:var(--dim);min-width:34px;font-variant-numeric:tabular-nums}
+  .sh em{flex:1;font-style:normal;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .sh .mv{display:none;gap:3px} .st.open .mv{display:flex} .sh .mv button{padding:0 6px;background:none}
+  .body{padding:4px 10px 8px;border-top:1px solid var(--line);padding-top:10px}
+  .add{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px} .note{color:var(--dim);font-size:12px;margin-top:10px}
+  .ac{border:1px solid var(--line);border-radius:9px;padding:10px;margin-bottom:9px;background:var(--card)}
+</style></head>
+<body>
+<header><button id="back">ปิด</button><input id="nm" aria-label="ชื่อฉาก"><span id="status"></span><button id="undo" title="ย้อนกลับ (Ctrl+Z)">↶</button><button id="redo" title="ทำซ้ำ (Ctrl+Shift+Z)">↷</button><button id="play">เล่นให้ทุกคน</button><button id="save" class="go">บันทึก</button></header>
+<main><div id="stageWrap"><canvas id="cv" width="1920" height="1080"></canvas><div id="hint">คลิกบนฉากเพื่อเลือกตำแหน่ง</div></div>
+  <div class="tp"><button id="pp" style="width:74px">เล่น</button><input id="sc" type="range" min="0" max="1" step="0.01" value="0"><span id="tm"></span></div></main>
+<aside><div class="tabs"><button data-tab="steps">ขั้นตอน</button><button data-tab="actors">ตัวละคร</button><button data-tab="scene">ฉาก</button></div><div id="side"></div></aside>
+<script type="module">
+import { OBR, getLib, setLib, playCs, EDITOR } from "./shared.js";
+import { W, H, compile, evalAt, draw, loadImg, sfxTick } from "./engine.js";
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const LABEL = { move: "เดิน / วิ่ง", jump: "กระโดด", face: "หันหน้า", sfx: "เสียง", weather: "เอฟเฟกต์ฉาก (ฝน หิมะ ฯลฯ)", burst: "เอฟเฟกต์ที่ตัวละคร", tint: "โทนสีฉาก", pose: "ท่าทาง (sprite)", say: "พูด", emote: "อีโมต", show: "โผล่", hide: "หายไป", wait: "รอ", shake: "จอสั่น", fade: "เฟด", flash: "แฟลช", camera: "กล้อง" };
+const FIELDS = { move: ["actor", "xy", "curve", "dur", "run", "spin"], jump: ["actor", "h", "dur"], face: ["actor", "dir"], say: ["actor", "text", "dur"], emote: ["actor", "kind", "dur"], show: ["actor", "xy"], hide: ["actor"], wait: ["dur"], shake: ["power", "dur"], fade: ["to", "dur"], flash: ["dur"], camera: ["actor", "xy", "zoom", "dur"], sfx: ["url", "vol"], pose: ["actor", "row", "frames", "fps", "dur"], weather: ["wkind", "power"], burst: ["actor", "bkind", "dur"], tint: ["color", "alpha", "dur"] };
+const DEF = { move: { x: 50, y: 70, dur: 2 }, jump: { h: 40, dur: 0.7 }, face: { dir: "down" }, say: { text: "..." }, emote: { kind: "!", dur: 1 }, show: {}, hide: {}, wait: { dur: 1 }, shake: { power: 5, dur: 1 }, fade: { to: "black", dur: 1 }, flash: { dur: 0.4 }, camera: { x: 50, y: 50, zoom: 1.4, dur: 1.2, actor: "" }, sfx: { url: "", vol: 0.8 }, pose: { row: 0, frames: "0,1,2", fps: 6, dur: 1.5 }, weather: { kind: "rain", power: 1 }, burst: { kind: "ring", dur: 0.8 }, tint: { color: "#2b3a7a", alpha: 0.4, dur: 1.5 } };
+const DIRS = [["down", "ลง"], ["left", "ซ้าย"], ["right", "ขวา"], ["up", "ขึ้น"]];
+const fmt = (s) => s.toFixed(1) + "s";
+
+let lib, cs, tl, tab = "steps", sel = 0, pick = null, t = 0, playing = false, isDirty = false;
+const g = $("#cv").getContext("2d"); g.scale(2, 2);
+const status = (m) => ($("#status").textContent = m);
+const dirty = (v = true) => { isDirty = v; status(v ? "ยังไม่ได้บันทึก" : "บันทึกแล้ว"); $("#back").textContent = v ? "ปิดโดยไม่บันทึก" : "ปิด"; if (v) commit(); };
+const rebuild = () => { tl = compile(cs); $("#sc").max = tl.total; (cs.actors || []).forEach((a) => { loadImg(a.image); loadImg(a.portrait); }); loadImg(cs.bgImage); };
+
+const inp = (sc, i, o, k, label, t = "text", opts) => {
+  const a = `data-s="${sc}" data-i="${i}" data-k="${k}" data-t="${t}"`, v = o[k] ?? "";
+  if (t === "check") return `<label class="chk"><input type="checkbox" ${a} ${o[k] ? "checked" : ""}>${label}</label>`;
+  if (t === "select") return `<label>${label}<select ${a}>${opts.map(([x, y]) => `<option value="${esc(x)}" ${x == v ? "selected" : ""}>${esc(y)}</option>`).join("")}</select></label>`;
+  if (t === "area") return `<label>${label}<textarea rows="3" ${a}>${esc(v)}</textarea></label>`;
+  return `<label>${label}<input type="${t === "number" ? "number" : t}" ${t === "number" ? 'step="any"' : ""} ${a} value="${esc(v)}"></label>`;
+};
+const actorOpts = (none) => [...(none ? [["", none]] : []), ...cs.actors.map((a) => [a.id, a.name])];
+
+function stepBody(s, i) {
+  const f = FIELDS[s.type], sc = "step", out = [];
+  out.push(inp(sc, i, s, "type", "ประเภท", "select", Object.entries(LABEL)));
+  if (f.includes("actor")) { const cam = s.type === "camera", none = s.type === "say" ? "(ผู้บรรยาย)" : cam ? "(ใช้ตำแหน่ง X/Y)" : ""; out.push(inp(sc, i, s, "actor", s.type === "say" ? "คนพูด" : cam ? "กล้องตามตัวละคร" : "ตัวละคร", "select", actorOpts(none))); }
+  if (f.includes("wkind")) out.push(inp(sc, i, s, "kind", "เอฟเฟกต์", "select", [["rain", "ฝน"], ["snow", "หิมะ"], ["leaves", "ใบไม้ปลิว"], ["sparkle", "ประกายระยิบ"], ["dust", "ฝุ่นลอย"], ["none", "ปิดเอฟเฟกต์"]]));
+  if (f.includes("bkind")) out.push(inp(sc, i, s, "kind", "ชนิด", "select", [["ring", "คลื่นกระแทก"], ["spark", "ประกายแตกกระจาย"], ["dust", "ฝุ่นฟุ้ง"], ["heal", "ฮีล (กากบาทเขียวลอยขึ้น)"]]));
+  if (f.includes("color")) out.push(inp(sc, i, s, "color", "สีโทน", "color"));
+  if (f.includes("frames")) out.push(inp(sc, i, s, "frames", "เฟรมที่เล่นวน เช่น 0,1,2 (นับจาก 0)"));
+  if (f.includes("url")) out.push(inp(sc, i, s, "url", "ลิงก์เสียง (mp3, ogg)"));
+  if (f.includes("xy")) out.push(`<div class="g2">${inp(sc, i, s, "x", "ตำแหน่ง X %", "number")}${inp(sc, i, s, "y", "ตำแหน่ง Y %", "number")}</div><button data-pickxy="step" style="margin-bottom:8px">เลือกบนฉาก</button>`);
+  if (f.includes("dir")) out.push(inp(sc, i, s, "dir", "ทิศ", "select", DIRS));
+  if (f.includes("kind")) out.push(inp(sc, i, s, "kind", "สัญลักษณ์", "select", ["!", "?", "♪", "…", "♥"].map((x) => [x, x])));
+  if (f.includes("to")) out.push(inp(sc, i, s, "to", "เฟดไปที่", "select", [["black", "มืด"], ["clear", "สว่าง"]]));
+  if (f.includes("text")) out.push(inp(sc, i, s, "text", "บทพูด", "area"));
+  const nums = [["h", "สูง (px)"], ["power", "แรง"], ["zoom", "ซูม"], ["vol", "ความดัง (0-1)"], ["curve", "โค้ง (+/−)"], ["alpha", "ความเข้ม (0-1)"], ["row", "แถวใน sheet (เริ่ม 0)"], ["fps", "เฟรม/วินาที"], ["dur", s.type === "say" ? "เวลา (ว่าง = อัตโนมัติ)" : "ใช้เวลา (วิ)"]].filter(([k]) => f.includes(k));
+  if (nums.length) out.push(`<div class="g2">${nums.map(([k, l]) => inp(sc, i, s, k, l, "number")).join("")}</div>`);
+  if (f.includes("run")) out.push(inp(sc, i, s, "run", "วิ่ง", "check"));
+  if (f.includes("spin")) out.push(inp(sc, i, s, "spin", "หมุนระหว่างเคลื่อนที่ (หินกลิ้ง)", "check"));
+  out.push(`<div class="g2" style="margin-top:6px">${inp(sc, i, s, "delay", "หน่วง (วิ)", "number")}${i ? inp(sc, i, s, "with", "เริ่มพร้อมขั้นตอนก่อนหน้า", "check") : ""}</div>`);
+  return out.join("");
+}
+
+function renderSide() {
+  document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+  const side = $("#side"), starts = Object.fromEntries(tl.evs.map((e) => [e._i, e.start]));
+  if (tab === "steps") {
+    side.innerHTML = cs.steps.map((s, i) => {
+      const who = cs.actors.find((a) => a.id === s.actor)?.name || "", snip = s.type === "say" ? s.text : who;
+      return `<div class="st ${i === sel ? "open" : ""}" data-i="${i}"><div class="sh"><span class="tm">${fmt(starts[i] ?? 0)}</span><b>${LABEL[s.type]}</b><em>${esc(snip)}</em>
+        <span class="mv"><button data-mv="-1" title="เลื่อนขึ้น">↑</button><button data-mv="1" title="เลื่อนลง">↓</button><button data-dup title="ทำซ้ำ">⧉</button><button data-del title="ลบ">✕</button></span></div>
+        ${i === sel ? `<div class="body">${stepBody(s, i)}</div>` : ""}</div>`;
+    }).join("") + `<div class="add">${Object.entries(LABEL).map(([k, l]) => `<button data-add="${k}">+ ${l}</button>`).join("")}</div>`;
+  } else if (tab === "actors") {
+    side.innerHTML = cs.actors.map((a, i) => `<div class="ac"><div class="g2">${inp("actor", i, a, "name", "ชื่อ")}${inp("actor", i, a, "kind", "ชนิด", "select", [["char", "ตัวละคร"], ["prop", "พร็อพ"]])}</div>
+      ${a.kind === "prop" ? inp("actor", i, a, "emoji", "อีโมจิ (ถ้าไม่มีรูป)") : `<div class="g2">${inp("actor", i, a, "color", "สีชุด", "color")}${inp("actor", i, a, "dir", "หันหน้า", "select", DIRS)}</div>`}
+      ${inp("actor", i, a, "image", "ลิงก์รูป" + (a.kind === "prop" ? "" : " sprite sheet (เว้นว่าง = ตัวการ์ตูนในตัว)"))}
+      ${a.kind === "prop" ? "" : inp("actor", i, a, "portrait", "ลิงก์รูปพอร์เทรต (โชว์ในกล่องบทพูด)")}
+      ${a.kind === "prop" || !a.image ? "" : `<div class="g2">${inp("actor", i, a, "cols", "คอลัมน์ (3)", "number")}${inp("actor", i, a, "rows", "แถว (4)", "number")}${inp("actor", i, a, "walkFrames", "เฟรมตอนเดิน (0,1,2,1)")}${inp("actor", i, a, "idleFrame", "เฟรมตอนยืน", "number")}</div>${inp("actor", i, a, "rowOrder", "ลำดับแถวทิศ (down,left,right,up)")}`}
+      <div class="g2">${inp("actor", i, a, "size", "ขนาด (px)", "number")}<div></div>${inp("actor", i, a, "x", "เริ่มที่ X %", "number")}${inp("actor", i, a, "y", "เริ่มที่ Y %", "number")}</div>
+      <div class="g2">${inp("actor", i, a, "dust", "ฝุ่นตอนวิ่ง/กลิ้ง", "check")}${inp("actor", i, a, "trail", "เงาตามตอนวิ่ง", "check")}</div>
+      <div class="add" style="margin:0"><button data-pickxy="actor" data-i="${i}">เลือกตำแหน่งเริ่มต้น</button><button data-delactor="${i}">ลบ</button></div></div>`).join("")
+      + `<div class="add"><button data-addactor="char">+ ตัวละคร</button><button data-addactor="prop">+ พร็อพ</button></div>
+      <p class="note">sprite sheet ใช้รูปแบบ RPG Maker: 3 คอลัมน์ × 4 แถว เรียงทิศ ลง / ซ้าย / ขวา / ขึ้น เดินวนเฟรม 0-1-2-1 ถ้า sheet ของคุณเรียงต่างออกไป ปรับเฟรม/ลำดับทิศด้านบนได้ ใช้ขั้นตอน “ท่าทาง” เล่นแถวอื่นเป็นท่าโจมตี โบกมือ ฯลฯ (ตัวการ์ตูนในตัวไม่มีท่าทาง) รูปต้องเปิดข้ามโดเมนได้ (CORS)</p>`;
+  } else {
+    side.innerHTML = inp("scene", 0, cs, "ground", "พื้นหลังในตัว", "select", [["grass", "ทุ่งหญ้า"], ["night", "กลางคืน"], ["stone", "ลานหิน"], ["sand", "ทราย"]])
+      + inp("scene", 0, cs, "bgImage", "ลิงก์รูปฉากหลัง (ทับพื้นหลังในตัว)") + inp("scene", 0, cs, "music", "ลิงก์เพลง / เสียง (mp3, ogg)")
+      + inp("scene", 0, cs, "next", "เล่นฉากนี้ต่อเมื่อจบ (ออโต้)", "select", [["", "(ไม่มี)"], ...lib.filter((c) => c.id !== cs.id).map((c) => [c.id, c.name])])
+      + `<div class="g2">${inp("scene", 0, cs, "tail", "เวลาหลังจบ (วิ)", "number")}</div>` + inp("scene", 0, cs, "bars", "แถบหนังบนล่าง", "check") + inp("scene", 0, cs, "startBlack", "เริ่มจากจอดำ", "check")
+      + `<p class="note">ตำแหน่งทั้งหมดเป็นเปอร์เซ็นต์ของฉาก (0-100) ค่าเกินช่วงใช้ได้ เช่น -10 คือนอกจอซ้าย</p>`;
+  }
+}
+
+$("#side").addEventListener("input", (e) => {
+  const el = e.target, d = el.dataset; if (!d.k) return;
+  const o = d.s === "step" ? cs.steps[+d.i] : d.s === "actor" ? cs.actors[+d.i] : cs;
+  o[d.k] = d.t === "check" ? el.checked : d.t === "number" ? (el.value === "" ? undefined : parseFloat(el.value)) : el.value;
+  if (d.s === "step" && d.k === "type") { const { with: w, delay } = o; let actor = o.actor; if (o.type === "camera") actor = ""; else if (!actor && o.type !== "say") actor = cs.actors[0]?.id; cs.steps[+d.i] = { type: o.type, actor, with: w, delay, ...DEF[o.type] }; renderSide(); }
+  dirty(); rebuild();
+});
+$("#side").addEventListener("change", (e) => { if (e.target.dataset.s === "actor" || e.target.dataset.k === "kind" || e.target.dataset.k === "with") { rebuild(); renderSide(); } });
+$("#side").addEventListener("click", (e) => {
+  const b = e.target.closest("button"), row = e.target.closest(".st"), d = b?.dataset;
+  if (d?.add) { const prev = cs.steps[sel] || cs.steps.at(-1); cs.steps.splice(sel + 1, 0, { type: d.add, actor: d.add === "camera" ? "" : prev?.actor || cs.actors[0]?.id, ...DEF[d.add] }); sel++; }
+  else if (d?.addactor) cs.actors.push({ id: "a" + Math.random().toString(36).slice(2, 7), name: d.addactor === "prop" ? "หิน" : "ตัวละคร " + (cs.actors.length + 1), kind: d.addactor, emoji: "🪨", color: "#c2703d", x: 50, y: 70, dir: "down", size: d.addactor === "prop" ? 80 : 64 });
+  else if (d?.delactor) cs.actors.splice(+d.delactor, 1);
+  else if (d?.pickxy) { pick = { s: d.pickxy, i: d.pickxy === "step" ? sel : +d.i }; $("#cv").classList.add("pick"); $("#hint").style.display = "block"; return; }
+  else if (d && row) { const i = +row.dataset.i, s = cs.steps;
+    if (d.mv) { const j = i + +d.mv; if (j < 0 || j >= s.length) return; [s[i], s[j]] = [s[j], s[i]]; sel = j; }
+    else if (d.dup) { s.splice(i + 1, 0, structuredClone(s[i])); sel = i + 1; }
+    else if (d.del !== undefined) { s.splice(i, 1); sel = Math.max(0, i - 1); } }
+  else if (row && !e.target.closest(".body")) { sel = +row.dataset.i; rebuild(); t = tl.evs.find((x) => x._i === sel)?.start ?? 0; playing = false; renderSide(); return; }
+  else return;
+  dirty(); rebuild(); renderSide();
+});
+document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => { tab = b.dataset.tab; renderSide(); }));
+
+$("#cv").addEventListener("click", (e) => {
+  if (!pick) return;
+  const r = e.target.getBoundingClientRect(), x = Math.round((e.clientX - r.left) / r.width * 100), y = Math.round((e.clientY - r.top) / r.height * 100);
+  if (pick.s === "step") { const st = cs.steps[pick.i]; st.x = x; st.y = y; autoDur(pick.i); } else Object.assign(cs.actors[pick.i], { x, y });
+  pick = null; $("#cv").classList.remove("pick"); $("#hint").style.display = "none"; dirty(); rebuild(); renderSide();
+});
+
+let hist = [], hi = -1, ht;
+const snap = () => { const j = JSON.stringify(cs); if (hist[hi] === j) return; hist.splice(hi + 1); hist.push(j); if (hist.length > 80) hist.shift(); hi = hist.length - 1; };
+const commit = () => { clearTimeout(ht); ht = setTimeout(snap, 350); };
+const hload = () => { cs = JSON.parse(hist[hi]); sel = Math.min(sel, cs.steps.length - 1); $("#nm").value = cs.name; rebuild(); renderSide(); dirty(); };
+const undo = () => { clearTimeout(ht); snap(); if (hi > 0) { hi--; hload(); } };
+const redo = () => { clearTimeout(ht); if (hi < hist.length - 1) { hi++; hload(); } };
+$("#undo").onclick = undo; $("#redo").onclick = redo;
+addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey)) return; const k = e.key.toLowerCase();
+  if (k === "s") { e.preventDefault(); save(); }
+  else if (!/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) { if (k === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); } else if (k === "y") { e.preventDefault(); redo(); } }
+});
+
+function autoDur(i) {
+  const s = cs.steps[i]; if (s.type !== "move") return;
+  const { evs } = compile(cs), ev = evs.find((q) => q._i === i); if (!ev) return;
+  const st = evalAt(cs, evs, ev.start - 1e-4).actors.find((q) => q.a.id === s.actor);
+  if (st) s.dur = Math.max(0.3, Math.round(Math.hypot(s.x - st.x, s.y - st.y) / (s.run ? 32 : 16) * 10) / 10);
+}
+// drag actors on the stage: moves the selected move/show step target, or the start position at t=0
+let drag = null; const cv = $("#cv");
+const lp = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H]; };
+cv.addEventListener("pointerdown", (e) => {
+  if (pick) return; const [lx, ly] = lp(e);
+  const hit = evalAt(cs, tl.evs, t).actors.filter((q) => q.vis).sort((a, b) => b.y - a.y).find((q) => { const sz = q.a.size || 64, px = q.x * W / 100, py = q.y * H / 100 - q.z; return Math.abs(lx - px) < sz / 2 && ly <= py + 8 && ly >= py - sz; });
+  if (!hit) return; const s = cs.steps[sel];
+  if (s && ["move", "show"].includes(s.type) && s.actor === hit.a.id) drag = { m: "step" };
+  else if (t < 0.05) drag = { m: "actor", a: hit.a };
+  else return status("ลากได้เมื่อเลือกขั้นตอนเดิน/โผล่ของตัวละครนั้น หรือเลื่อนไทม์ไลน์ไปที่ 0");
+  cv.setPointerCapture(e.pointerId);
+});
+cv.addEventListener("pointermove", (e) => {
+  if (!drag) return; const [lx, ly] = lp(e), x = Math.max(-20, Math.min(120, Math.round(lx / W * 100))), y = Math.max(-20, Math.min(120, Math.round(ly / H * 100)));
+  if (drag.m === "step") Object.assign(cs.steps[sel], { x, y }); else Object.assign(drag.a, { x, y });
+  rebuild();
+});
+cv.addEventListener("pointerup", () => { if (!drag) return; if (drag.m === "step") autoDur(sel); drag = null; dirty(); rebuild(); renderSide(); });
+
+$("#pp").onclick = () => { if (t >= tl.total) t = 0; playing = !playing; };
+$("#sc").oninput = (e) => { t = +e.target.value; playing = false; };
+addEventListener("keydown", (e) => { if (e.code === "Space" && !/INPUT|TEXTAREA|SELECT|BUTTON/.test(e.target.tagName)) { e.preventDefault(); $("#pp").click(); } if (e.key === "Escape") { pick = null; $("#cv").classList.remove("pick"); $("#hint").style.display = "none"; } });
+$("#nm").oninput = (e) => { cs.name = e.target.value; dirty(); };
+$("#back").onclick = () => OBR.modal.close(EDITOR);
+
+async function save() {
+  lib = (await getLib()) || []; const i = lib.findIndex((c) => c.id === cs.id);
+  const next = [...lib]; i < 0 ? next.push(cs) : (next[i] = cs);
+  if (JSON.stringify(next).length > 15500) return status("พื้นที่เก็บของห้องเต็ม ลบฉากเก่าหรือใช้ลิงก์รูปแทน");
+  await setLib(next); dirty(false); return true;
+}
+$("#save").onclick = save;
+$("#play").onclick = async () => { if (isDirty && !(await save())) return; playCs(cs.id); };
+
+let last = performance.now();
+(function frame(now) {
+  const dt = (now - last) / 1000; last = now;
+  if (playing) { const p = t; t += dt; if (t >= tl.total) { t = tl.total; playing = false; } sfxTick(tl.evs, p, t); }
+  $("#pp").textContent = playing ? "หยุด" : "เล่น"; if (document.activeElement !== $("#sc")) $("#sc").value = t;
+  $("#tm").textContent = `${t.toFixed(1)} / ${tl.total.toFixed(1)}s`;
+  draw(g, cs, evalAt(cs, tl.evs, t), t);
+  const s = cs.steps[sel];
+  if (s && FIELDS[s.type]?.includes("xy") && s.x != null) {
+    const X = s.x * W / 100, Y = s.y * H / 100; g.save(); g.strokeStyle = "#ffd76a"; g.lineWidth = 2; g.setLineDash([6, 4]);
+    g.beginPath(); g.arc(X, Y, 16, 0, 7); g.stroke(); g.setLineDash([]); g.beginPath(); g.moveTo(X - 7, Y); g.lineTo(X + 7, Y); g.moveTo(X, Y - 7); g.lineTo(X, Y + 7); g.stroke(); g.restore();
+  }
+  requestAnimationFrame(frame);
+})(last);
+
+OBR.onReady(async () => {
+  await Promise.all([document.fonts.load("24px DotGothic16", "あ"), document.fonts.load("24px Kanit", "ก")]).catch(() => {});
+  lib = (await getLib()) || [];
+  cs = structuredClone(lib.find((c) => c.id === new URLSearchParams(location.search).get("id")));
+  if (!cs) return OBR.modal.close(EDITOR);
+  $("#nm").value = cs.name; rebuild(); renderSide(); snap(); dirty(false); status("");
+});
+</script></body></html>

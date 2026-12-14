@@ -1,0 +1,62 @@
+<!doctype html><meta charset="utf-8">
+<script type="module">
+import { OBR, CH, PLAYER, ZONE, ONLOAD, playCs } from "./shared.js";
+
+OBR.onReady(async () => {
+  OBR.broadcast.onMessage(CH, async ({ data }) => {
+    if (data.type === "play") {
+      await OBR.modal.close(PLAYER);
+      await OBR.modal.open({ id: PLAYER, url: `/player.html?id=${encodeURIComponent(data.id)}`, fullScreen: true, hideBackdrop: true, hidePaper: true });
+    } else if (data.type === "stop") await OBR.modal.close(PLAYER);
+  });
+
+  // ---- automation: runs on the GM's client only ----
+  if ((await OBR.player.getRole()) !== "GM") return;
+  const inside = new Set(); let primed = false, sig = "", cool = 0, timer, unsub = null;
+
+  const contains = (z, b, p) => z.shapeType === "CIRCLE"
+    ? ((p.x - b.center.x) / (b.width / 2)) ** 2 + ((p.y - b.center.y) / (b.height / 2)) ** 2 <= 1
+    : p.x >= b.min.x && p.x <= b.max.x && p.y >= b.min.y && p.y <= b.max.y;
+
+  function trigger(z) {
+    const c = z.metadata[ZONE], once = c.mode !== "every";
+    if (!c.cs || Date.now() < cool || (once && c.fired)) return;
+    cool = Date.now() + 2500; playCs(c.cs);
+    if (once) OBR.scene.items.updateItems([z.id], (it) => { it[0].metadata[ZONE] = { ...c, fired: true }; });
+  }
+
+  async function scan(items) {
+    const zones = items.filter((i) => i.metadata[ZONE]);
+    const tokens = items.filter((i) => i.layer === "CHARACTER" && i.type === "IMAGE" && i.visible && !i.metadata[ZONE]);
+    const s = [...zones.map((z) => [z.id, z.position.x, z.position.y, z.scale.x, z.scale.y, z.rotation, z.metadata[ZONE].cs]), ...tokens.map((t) => [t.id, t.position.x, t.position.y])].join("|");
+    if (s === sig) return; sig = s;
+    if (!zones.length) { inside.clear(); primed = true; return; }
+    const [zb, tb] = await Promise.all([Promise.all(zones.map((z) => OBR.scene.items.getItemBounds([z.id]))), Promise.all(tokens.map((t) => OBR.scene.items.getItemBounds([t.id])))]);
+    const alive = new Set();
+    zones.forEach((z, zi) => tokens.forEach((t, ti) => {
+      const key = t.id + "|" + z.id, now = contains(z, zb[zi], tb[ti].center), was = inside.has(key);
+      alive.add(key); now ? inside.add(key) : inside.delete(key);
+      if (primed && now && !was) trigger(z);
+    }));
+    for (const k of inside) if (!alive.has(k)) inside.delete(k);
+    primed = true;
+  }
+
+  const start = async () => {
+    stop(); primed = false; sig = "";
+    scan(await OBR.scene.items.getItems());
+    unsub = OBR.scene.items.onChange((items) => { clearTimeout(timer); timer = setTimeout(() => scan(items), 200); });
+  };
+  const stop = () => { unsub?.(); unsub = null; inside.clear(); };
+
+  async function onLoad() {
+    const o = (await OBR.scene.getMetadata())[ONLOAD];
+    if (!o?.cs || (o.mode !== "every" && o.fired)) return;
+    if (o.mode !== "every") OBR.scene.setMetadata({ [ONLOAD]: { ...o, fired: true } });
+    setTimeout(() => playCs(o.cs), 1500);
+  }
+
+  OBR.scene.onReadyChange((ready) => (ready ? (start(), onLoad()) : stop()));
+  if (await OBR.scene.isReady()) start();
+});
+</script>

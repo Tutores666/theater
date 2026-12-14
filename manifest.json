@@ -1,0 +1,16 @@
+{
+  "name": "Cutscene Theater",
+  "version": "1.5.0",
+  "manifest_version": 1,
+  "description": "เล่นวิดีโอหรือ cutscene แบบ JRPG เต็มจอเหนือ UI ทั้งหมด พร้อมตัวสร้างฉากในตัว",
+  "author": "Cutscene Theater",
+  "icon": "/icon.svg",
+  "action": {
+    "title": "Cutscene",
+    "icon": "/icon.svg",
+    "popover": "/panel.html",
+    "width": 340,
+    "height": 540
+  },
+  "background_url": "/background.html"
+}

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DotGothic16&family=Kanit:wght@400;500&display=swap">
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:Kanit,sans-serif;cursor:none}
+  body.show{cursor:default}
+  canvas,video,img{position:absolute;inset:0;margin:auto;max-width:100%;max-height:100%;aspect-ratio:16/9;width:100%;height:auto;object-fit:contain;background:#000}
+  .ctl{position:fixed;top:14px;right:14px;display:flex;gap:8px;opacity:0;transition:opacity .25s}
+  body.show .ctl{opacity:1}
+  button{font:500 14px Kanit,sans-serif;color:#eef1ff;background:rgba(15,23,80,.82);border:1.5px solid #c9d3ff;border-radius:8px;padding:7px 14px;cursor:pointer}
+  button:hover{background:#27358f} button:focus-visible{outline:2px solid #ffd76a;outline-offset:2px}
+  #unmute{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);display:none}
+</style></head>
+<body>
+<div class="ctl"><button id="stopAll" hidden>หยุดให้ทุกคน</button><button id="close">ปิดฉากนี้</button></div>
+<button id="unmute">แตะเพื่อเปิดเสียง</button>
+<script type="module">
+import { OBR, getLib, stopAll, playCs, PLAYER } from "./shared.js";
+import { W, H, compile, evalAt, draw, loadImg, sfxTick } from "./engine.js";
+
+const id = new URLSearchParams(location.search).get("id");
+const close = () => OBR.modal.close(PLAYER);
+let idle; addEventListener("pointermove", () => { document.body.classList.add("show"); clearTimeout(idle); idle = setTimeout(() => document.body.classList.remove("show"), 2200); });
+document.getElementById("close").onclick = close;
+document.getElementById("stopAll").onclick = stopAll;
+addEventListener("keydown", (e) => e.key === "Escape" && close());
+
+OBR.onReady(async () => {
+  if ((await OBR.player.getRole()) === "GM") document.getElementById("stopAll").hidden = false;
+  const cs = (await getLib())?.find((c) => c.id === id);
+  if (!cs) return close();
+  const isGM = (await OBR.player.getRole()) === "GM";
+  const finish = () => (isGM && cs.next ? playCs(cs.next) : close());
+
+  if (cs.type === "image") {
+    document.body.prepend(Object.assign(new Image(), { src: cs.url }));
+    setTimeout(finish, (cs.dur || 5) * 1000); return;
+  }
+  if (cs.type === "video") {
+    const v = Object.assign(document.createElement("video"), { src: cs.url, autoplay: true, playsInline: true, controls: false });
+    v.onended = finish; v.onerror = close; document.body.prepend(v);
+    try { await v.play(); } catch { v.muted = true; v.play(); const b = document.getElementById("unmute"); b.style.display = "block"; b.onclick = () => { v.muted = false; b.remove(); }; }
+    return;
+  }
+
+  await Promise.all([document.fonts.load("24px DotGothic16", "あ"), document.fonts.load("24px Kanit", "ก")]).catch(() => {});
+  const cv = document.body.insertBefore(document.createElement("canvas"), document.body.firstChild);
+  cv.width = W * 2; cv.height = H * 2;
+  const g = cv.getContext("2d"); g.scale(2, 2);
+  (cs.actors || []).forEach((a) => loadImg(a.image)); loadImg(cs.bgImage); (cs.actors || []).forEach((a) => loadImg(a.portrait));
+  const { evs, total } = compile(cs);
+  let audio; if (cs.music) { audio = new Audio(cs.music); audio.play().catch(() => {}); }
+  const t0 = performance.now(); let fin = false, prev = -1;
+  (function loop() {
+    const t = (performance.now() - t0) / 1000;
+    sfxTick(evs, prev, t); prev = t;
+    draw(g, cs, evalAt(cs, evs, t), t);
+    if (audio) audio.volume = Math.max(0, Math.min(1, (total - t) / 1));
+    if (t >= total && !fin) { fin = true; return finish(); }
+    requestAnimationFrame(loop);
+  })();
+});
+</script></body></html>
