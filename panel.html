@@ -25,39 +25,46 @@
 <body>
 <h1>Cutscene Theater</h1>
 <p id="sub">เล่นฉากเต็มจอให้ทุกคนในห้อง</p>
-<div class="tabs"><button data-t="list">ฉาก</button><button data-t="auto">ออโต้</button></div>
+<div class="tabs"><button data-t="list">ฉาก</button><button data-t="auto">ออโต้</button><button data-t="rec">อัดจากแมพ</button></div>
 <div id="app"></div>
 <script type="module">
-import { OBR, getLib, setLib, playCs, stopAll, blankScene, sampleScene, uid, EDITOR, ZONE, ONLOAD } from "./shared.js";
+import { OBR, getLib, setLib, playCs, stopAll, blankScene, sampleScene, uid, EDITOR, ZONE, ONLOAD, ytId, REC, NOW, READY, ENTER, local, playLive, parseLive, fmtLive, sayDur, evDur } from "./shared.js";
 const $ = (s) => document.querySelector(s), app = $("#app");
-let lib = [], form = null, tab = "list";
+let lib = [], form = null, tab = "list", waitAll = false;
+try { waitAll = localStorage.getItem("cutscene-theater/waitAll") === "1"; } catch {}
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const save = async () => { await setLib(lib); render(); };
 
 function render() {
   document.querySelectorAll(".tabs button").forEach((b) => { b.classList.toggle("on", b.dataset.t === tab); b.onclick = () => { tab = b.dataset.t; render(); }; });
   if (tab === "auto") return renderAuto();
+  if (tab === "rec") return renderRec();
   app.innerHTML = `
     <div class="bar"><button id="new" class="go">+ ฉากแอนิเมชัน</button><button id="vid">+ วิดีโอ</button><button id="imp">นำเข้า</button><button id="stop" class="danger" title="ปิดฉากที่กำลังเล่นของทุกคน">หยุด</button></div>
-    ${form ? `<div class="form"><input id="fn" placeholder="ชื่อ" value="${esc(form.name)}"><input id="fu" placeholder="ลิงก์ .mp4 .webm หรือภาพเคลื่อนไหว .gif .webp .apng" value="${esc(form.url)}"><input id="fd" type="number" min="1" placeholder="ความยาว (วินาที) ใช้เฉพาะภาพ" value="${form.dur || ""}">
+    <div id="rdy" class="note" style="margin:0 0 8px"></div>
+    <label style="display:flex;gap:6px;align-items:center;margin:0 0 8px;color:var(--dim);font-size:12.5px"><input id="wa" type="checkbox" style="width:auto;margin:0" ${waitAll ? "checked" : ""}>รอให้ทุกคนโหลดแผนที่ก่อนกดเล่น (คนที่ตามทีหลังจะเห็นต่อจากจุดที่เล่นอยู่)</label>
+    ${form?.type === "live" ? liveForm() : form ? `<div class="form"><input id="fn" placeholder="ชื่อ" value="${esc(form.name)}"><input id="fu" placeholder="ลิงก์ YouTube / .mp4 / .webm / .gif" value="${esc(form.url)}"><input id="fd" type="number" min="1" placeholder="ความยาว (วินาที) ใช้เฉพาะภาพ" value="${form.dur || ""}">
       <div class="row"><button id="fs" class="go">บันทึก</button><button id="fc">ยกเลิก</button></div></div>` : ""}
-    <div id="list">${lib.length ? lib.map((c) => `<div class="item" data-id="${c.id}"><b title="${esc(c.name)}">${esc(c.name)}</b><span class="tag">${c.type === "video" ? "วิดีโอ" : c.type === "image" ? "ภาพ" : "ฉาก"}</span>
+    <div id="list">${lib.length ? lib.map((c) => `<div class="item" data-id="${c.id}"><b title="${esc(c.name)}">${esc(c.name)}</b><span class="tag">${c.type === "live" ? "แมพสด" : c.type === "youtube" ? "YouTube" : c.type === "video" ? "วิดีโอ" : c.type === "image" ? "ภาพ" : "ฉาก"}</span>
       <button class="go" data-a="play">เล่น</button><button data-a="edit">แก้</button><button data-a="out" title="ส่งออก JSON">⇩</button><button data-a="del" class="danger" title="ลบ">✕</button></div>`).join("")
       : `<div class="empty">ยังไม่มีฉาก<br>กด “+ ฉากแอนิเมชัน” เพื่อเริ่ม</div>`}</div>`;
   $("#new").onclick = () => { const c = blankScene(); lib.push(c); save().then(() => edit(c.id)); };
   $("#vid").onclick = () => { form = { id: uid(), name: "", url: "" }; render(); $("#fn").focus(); };
+  $("#wa").onchange = (e) => { waitAll = e.target.checked; try { localStorage.setItem("cutscene-theater/waitAll", waitAll ? "1" : "0"); } catch {} };
+  updateReady();
   $("#imp").onclick = importJson; $("#stop").onclick = stopAll;
-  if (form) { $("#fc").onclick = () => { form = null; render(); };
+  if (form?.type === "live") bindLive();
+  if (form && form.type !== "live") { $("#fc").onclick = () => { form = null; render(); };
     $("#fs").onclick = () => { const name = $("#fn").value.trim(), url = $("#fu").value.trim(); if (!name || !url) return;
-      const i = lib.findIndex((c) => c.id === form.id), img = /\.(gif|webp|apng|png|jpe?g|avif)(\?|#|$)/i.test(url), c = { id: form.id, type: img ? "image" : "video", name, url, ...(img ? { dur: +$("#fd").value || 5 } : {}) };
+      const i = lib.findIndex((c) => c.id === form.id), yt = ytId(url), img = /\.(gif|webp|apng|png|jpe?g|avif)(\?|#|$)/i.test(url), c = yt ? { id: form.id, type: "youtube", name, url, vid: yt.id, start: yt.start } : { id: form.id, type: img ? "image" : "video", name, url, ...(img ? { dur: +$("#fd").value || 5 } : {}) };
       i < 0 ? lib.push(c) : (lib[i] = c); form = null; save(); }; }
   app.querySelectorAll(".item button").forEach((b) => b.onclick = () => act(b.closest(".item").dataset.id, b.dataset.a));
 }
 
 async function act(id, a) {
   const c = lib.find((x) => x.id === id);
-  if (a === "play") playCs(id);
-  else if (a === "edit") c.type !== "scene" ? (form = { ...c }, render()) : edit(id);
+  if (a === "play") waitAll ? local({ type: "playwait", id }) : playCs(id);
+  else if (a === "edit") c.type === "live" ? (form = { ...c, text: fmtLive(c.events || []) }, render()) : c.type !== "scene" ? (form = { ...c }, render()) : edit(id);
   else if (a === "del") { lib = lib.filter((x) => x.id !== id); save(); }
   else if (a === "out") navigator.clipboard.writeText(JSON.stringify(c)).then(() => { $("#sub").textContent = "คัดลอก JSON ของ “" + c.name + "” แล้ว"; });
 }
@@ -67,8 +74,10 @@ async function renderAuto() {
   app.innerHTML = `<div class="pane"><h2>โซนทริกเกอร์</h2><p>วาดรูปร่างบนแผนที่ เลือกมัน แล้วผูกกับฉาก เมื่อโทเคนที่ผู้เล่นมองเห็นเดินเข้าโซน ฉากจะเล่นให้ทุกคนเอง</p>
     <div style="margin-top:8px"><select id="zc">${opts()}</select><select id="zm"><option value="once">เล่นครั้งเดียว</option><option value="every">เล่นทุกครั้งที่เดินเข้า</option></select>
     <button id="zb" class="go">ผูกกับรูปร่างที่เลือก</button> <button id="zr">รีเซ็ต “เล่นแล้ว”</button></div><div id="zones" style="margin-top:8px"></div>
-    <h2>เมื่อเปิดแผนที่นี้</h2><p>เล่นฉากอัตโนมัติเมื่อ GM โหลดแผนที่</p>
-    <div style="margin-top:8px"><select id="oc"><option value="">(ไม่เล่น)</option>${opts()}</select><select id="om"><option value="once">เล่นครั้งเดียว</option><option value="every">เล่นทุกครั้งที่โหลด</option></select><button id="os">บันทึก</button></div></div>`;
+    <h2>เมื่อ GM เปิดแผนที่นี้</h2><p>เล่นให้ทุกคนอัตโนมัติเมื่อ GM โหลดแผนที่</p>
+    <div style="margin-top:8px"><select id="oc"><option value="">(ไม่เล่น)</option>${opts()}</select><select id="om"><option value="once">เล่นครั้งเดียว</option><option value="every">เล่นทุกครั้งที่โหลด</option></select><button id="os">บันทึก</button></div>
+    <h2>เมื่อผู้เล่นแต่ละคนเข้าแผนที่</h2><p>เล่นบนหน้าจอของคนที่เพิ่งเข้ามาเท่านั้น (เช่น มีคนวิ่งหนีผ่านตอนเข้าแผนที่) ใช้กับฉากแมพสดไม่ได้</p>
+    <div style="margin-top:8px"><select id="ec"><option value="">(ไม่เล่น)</option>${lib.filter((c) => c.type !== "live").map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select><select id="em"><option value="once">เล่นครั้งเดียวต่อคน</option><option value="every">เล่นทุกครั้งที่เข้า</option></select><button id="es">บันทึก</button></div></div>`;
   let ready = false; try { ready = await OBR.scene.isReady(); } catch {}
   if (!ready) { $("#zones").innerHTML = `<div class="empty">เปิดแผนที่ก่อนจึงจะตั้งค่าออโต้ได้</div>`; return; }
   const zs = await OBR.scene.items.getItems((i) => !!i.metadata[ZONE]);
@@ -85,12 +94,67 @@ async function renderAuto() {
     await OBR.scene.items.updateItems((i) => !!i.metadata[ZONE], (its) => its.forEach((it) => (it.metadata[ZONE] = { ...it.metadata[ZONE], fired: false })));
     const cur = (await OBR.scene.getMetadata())[ONLOAD]; if (cur) await OBR.scene.setMetadata({ [ONLOAD]: { ...cur, fired: false } }); msg("รีเซ็ตแล้ว"); renderAuto();
   };
+  const en = (await OBR.scene.getMetadata())[ENTER]; if (en) { $("#ec").value = en.cs || ""; $("#em").value = en.mode || "once"; }
+  $("#es").onclick = async () => { await OBR.scene.setMetadata({ [ENTER]: $("#ec").value ? { cs: $("#ec").value, mode: $("#em").value, rev: Date.now() } : undefined }); msg("บันทึกแล้ว"); };
   $("#os").onclick = async () => { await OBR.scene.setMetadata({ [ONLOAD]: $("#oc").value ? { cs: $("#oc").value, mode: $("#om").value } : undefined }); msg("บันทึกแล้ว"); };
   app.querySelectorAll("[data-za]").forEach((b) => (b.onclick = async () => {
     const id = b.closest(".item").dataset.z;
     if (b.dataset.za === "sel") { await OBR.player.select([id]); OBR.scene.items.getItemBounds([id]).then((bb) => OBR.viewport.animateToBounds(bb)); }
     else { await OBR.scene.items.updateItems([id], (its) => delete its[0].metadata[ZONE]); renderAuto(); }
   }));
+}
+function liveForm() {
+  return `<div class="form"><input id="fn" value="${esc(form.name)}" aria-label="ชื่อฉาก">
+    <p style="margin-bottom:4px">โทเคนในฉาก: ${esc((form.tokens || []).map((t) => t.name).join(", "))}</p>
+    <textarea id="fe" rows="7" style="width:100%;background:#0f1430;color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:7px 9px;font:inherit" placeholder="2.5 พูด ลุงสม: สวัสดี">${esc(form.text)}</textarea>
+    <p style="margin:4px 0 8px">บรรทัดละหนึ่งอย่าง: <b>เวลา(วิ) คำสั่ง</b><br>พูด ชื่อ: ข้อความ · สั่น · แฟลช · มืด · สว่าง · กล้อง ชื่อโทเคน</p>
+    <label style="display:flex;gap:6px;margin-bottom:8px"><input id="fr" type="checkbox" style="width:auto" ${form.restore ? "checked" : ""}>จบแล้วให้โทเคนกลับตำแหน่งเดิม</label>
+    <div class="row"><button id="ls" class="go">บันทึก</button><button id="lc">ยกเลิก</button></div></div>`;
+}
+function bindLive() {
+  $("#lc").onclick = () => { form = null; render(); };
+  $("#ls").onclick = () => {
+    const i = lib.findIndex((c) => c.id === form.id), ev = parseLive($("#fe").value);
+    const end = Math.max(0, ...Object.values(lib[i].track || {}).map((tr) => tr.at(-1)?.[0] || 0), ...ev.map((e) => e.t + evDur(e)));
+    lib[i] = { ...lib[i], name: $("#fn").value.trim() || lib[i].name, events: ev, restore: $("#fr").checked, duration: +(end + 0.8).toFixed(1) };
+    form = null; save();
+  };
+}
+async function renderRec() {
+  const r = (await OBR.player.getMetadata())[REC];
+  const send = (ev) => local({ type: "rec:event", ev: { t: +((Date.now() - r.start) / 1000).toFixed(1), ...ev } });
+  if (r?.on) {
+    app.innerHTML = `<div class="pane"><p>🔴 กำลังอัด: ${esc(r.tokens.join(", "))} <b id="rt">0:00</b><br>ลากโทเคนบนแมพได้เลย ระบบจำเส้นทางและจังหวะจริง</p>
+      <h2>เพิ่มระหว่างอัด</h2><input id="rn" placeholder="ชื่อผู้พูด"><div class="say" style="display:flex;gap:6px"><input id="rx" placeholder="บทพูด" style="margin:0"><button id="rsay" class="go">💬 พูด</button></div>
+      <div class="bar" style="margin:8px 0"><button data-re="shake">💥 สั่น</button><button data-re="flash">⚡ แฟลช</button><button data-re="dark">🌑 มืด</button><button data-re="light">🌅 สว่าง</button></div>
+      <h2>จบ</h2><input id="rname" placeholder="ชื่อฉาก"><div class="row"><button id="rstop" class="go">■ จบและบันทึก</button><button id="rcancel" class="danger">ยกเลิก</button></div></div>`;
+    const tick = () => { const s = Math.floor((Date.now() - r.start) / 1000); const e = $("#rt"); if (e) e.textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); else clearInterval(tm); };
+    const tm = setInterval(tick, 500); tick();
+    $("#rsay").onclick = () => { const text = $("#rx").value.trim(); if (!text) return; send({ k: "say", name: $("#rn").value.trim(), text }); $("#rx").value = ""; msg("เพิ่มบทพูดที่เวลาปัจจุบันแล้ว"); };
+    $("#rx").onkeydown = (e) => e.key === "Enter" && $("#rsay").click();
+    app.querySelectorAll("[data-re]").forEach((b) => (b.onclick = () => { const k = b.dataset.re; send(k === "dark" ? { k: "fade", to: "black", dur: 1 } : k === "light" ? { k: "fade", to: "clear", dur: 1 } : { k }); msg("เพิ่มเอฟเฟกต์แล้ว"); }));
+    $("#rstop").onclick = async () => { local({ type: "rec:stop", name: $("#rname").value.trim() }); clearInterval(tm); setTimeout(async () => { lib = (await getLib()) || lib; renderRec(); }, 700); };
+    $("#rcancel").onclick = () => { local({ type: "rec:cancel" }); clearInterval(tm); setTimeout(renderRec, 400); };
+    return;
+  }
+  app.innerHTML = `<div class="pane"><p>ถ่ายทำบนแมพจริง: โทเคนจริงจะเดินตามที่คุณลากไว้ พร้อมกล่องบทพูดและเอฟเฟกต์ซ้อนบนแมพของทุกคน</p>
+    <h2>วิธีทำ</h2><p>1. เลือกโทเคนบนแมพ (เลือกได้หลายตัว)<br>2. กด “เริ่มอัด” แล้วลากโทเคนไปมาตามจังหวะที่ต้องการ<br>3. อยากให้พูด/สั่น/แฟลช เปิดแผงนี้อีกครั้งแล้วกดตอนนั้น หรือพิมพ์เพิ่มทีหลังในปุ่ม “แก้”<br>4. กด “จบและบันทึก” แล้วไปแท็บ “ฉาก” กดเล่น</p>
+    <div style="margin-top:10px"><button id="rstart" class="go">● เริ่มอัดจากโทเคนที่เลือก</button></div>
+    ${r?.saved ? `<p style="margin-top:8px;color:var(--gold)">บันทึก “${esc(r.saved)}” แล้ว ไปแท็บ “ฉาก” เพื่อเล่น</p>` : ""}${r?.error ? `<p style="margin-top:8px;color:#ff9f98">${esc(r.error)}</p>` : ""}</div>`;
+  $("#rstart").onclick = async () => {
+    let ready = false; try { ready = await OBR.scene.isReady(); } catch {}
+    const sel = ready ? await OBR.player.getSelection() : null; if (!sel?.length) return msg("เลือกโทเคนบนแมพก่อน");
+    local({ type: "rec:start", ids: sel }); setTimeout(renderRec, 600);
+  };
+}
+async function updateReady() {
+  const box = $("#rdy"); if (!box) return;
+  try {
+    const ps = await OBR.party.getPlayers(), wait = ps.filter((p) => !p.metadata?.[READY]), n = (await OBR.room.getMetadata())[NOW], live = n && Date.now() < n.end;
+    box.innerHTML = (ps.length ? `ผู้เล่น ${ps.length - wait.length}/${ps.length} คนโหลดแผนที่แล้ว${wait.length ? " · ยังโหลดอยู่: " + wait.map((p) => esc(p.name)).join(", ") : ""}` : "ยังไม่มีผู้เล่นคนอื่นในห้อง")
+      + (live ? ` <button id="resend" title="เปิดฉากที่กำลังเล่นให้ทุกคนอีกครั้ง ณ จุดเดียวกัน">⟳ ดึงขึ้นจอให้ทุกคน</button>` : "");
+    if (live) $("#resend").onclick = () => { const cs = lib.find((c) => c.id === n.id); OBR.broadcast.sendMessage("com.cutscene-theater/msg", { type: cs?.type === "live" ? "live" : "play", id: n.id, at: n.at }, { destination: "ALL" }); };
+  } catch {}
 }
 const edit = (id) => OBR.modal.open({ id: EDITOR, url: `/editor.html?id=${id}`, fullScreen: true, hideBackdrop: true, hidePaper: true });
 
@@ -105,6 +169,7 @@ OBR.onReady(async () => {
   let items = await getLib();
   if (!items) { items = [sampleScene()]; await setLib(items); }
   lib = items; render();
+  try { OBR.party.onChange(updateReady); } catch {}
   OBR.room.onMetadataChange(async () => { if (!form) { lib = (await getLib()) || []; render(); } });
 });
 </script></body></html>

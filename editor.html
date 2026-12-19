@@ -31,17 +31,25 @@
   .st{border:1px solid var(--line);border-radius:9px;margin-bottom:7px;background:var(--card)}
   .st.open{border-color:var(--gold)} .sh{display:flex;align-items:center;gap:8px;padding:7px 8px;cursor:pointer}
   .sh .tm{font-size:11.5px;color:var(--dim);min-width:34px;font-variant-numeric:tabular-nums}
-  .sh em{flex:1;font-style:normal;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .sh b{font-size:15px;font-weight:400} .sh em{flex:1;font-style:normal;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .sh .mv{display:none;gap:3px} .st.open .mv{display:flex} .sh .mv button{padding:0 6px;background:none}
   .body{padding:4px 10px 8px;border-top:1px solid var(--line);padding-top:10px}
   .add{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px} .note{color:var(--dim);font-size:12px;margin-top:10px}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px} .chip{display:flex;align-items:center;gap:6px;border-radius:999px;padding:4px 12px}
+  .chip i{width:10px;height:10px;border-radius:50%;display:inline-block} .chip.on{border-color:var(--gold);background:#2a3478}
+  .big{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:6px 0} .big button{padding:9px 10px;text-align:left}
+  .qh{font-weight:500;margin:16px 0 6px;color:var(--gold)} .qh:first-child{margin-top:2px}
+  .say{display:flex;gap:6px;margin:6px 0} .say input{flex:1} .sync{width:100%;margin-top:6px;text-align:left}
+  .sync.on{background:var(--gold);border-color:var(--gold);color:#1b1630;font-weight:500}
+  details{margin-top:14px} summary{cursor:pointer;color:var(--dim)} details textarea{margin:8px 0;font-family:inherit}
+  .faces{display:flex;gap:6px;margin:6px 0} .faces button{flex:1}
   .ac{border:1px solid var(--line);border-radius:9px;padding:10px;margin-bottom:9px;background:var(--card)}
 </style></head>
 <body>
 <header><button id="back">ปิด</button><input id="nm" aria-label="ชื่อฉาก"><span id="status"></span><button id="undo" title="ย้อนกลับ (Ctrl+Z)">↶</button><button id="redo" title="ทำซ้ำ (Ctrl+Shift+Z)">↷</button><button id="play">เล่นให้ทุกคน</button><button id="save" class="go">บันทึก</button></header>
-<main><div id="stageWrap"><canvas id="cv" width="1920" height="1080"></canvas><div id="hint">คลิกบนฉากเพื่อเลือกตำแหน่ง</div></div>
+<main><div id="stageWrap"><canvas id="cv" width="1920" height="1080"></canvas><div id="hint">คลิกบนฉากเพื่อเลือกตำแหน่ง · Esc ยกเลิก</div></div>
   <div class="tp"><button id="pp" style="width:74px">เล่น</button><input id="sc" type="range" min="0" max="1" step="0.01" value="0"><span id="tm"></span></div></main>
-<aside><div class="tabs"><button data-tab="steps">ขั้นตอน</button><button data-tab="actors">ตัวละคร</button><button data-tab="scene">ฉาก</button></div><div id="side"></div></aside>
+<aside><div class="tabs"><button data-tab="quick">เริ่มเลย</button><button data-tab="steps">ขั้นตอน</button><button data-tab="actors">ตัวละคร</button><button data-tab="scene">ฉาก</button></div><div id="side"></div></aside>
 <script type="module">
 import { OBR, getLib, setLib, playCs, EDITOR } from "./shared.js";
 import { W, H, compile, evalAt, draw, loadImg, sfxTick } from "./engine.js";
@@ -53,7 +61,8 @@ const DEF = { move: { x: 50, y: 70, dur: 2 }, jump: { h: 40, dur: 0.7 }, face: {
 const DIRS = [["down", "ลง"], ["left", "ซ้าย"], ["right", "ขวา"], ["up", "ขึ้น"]];
 const fmt = (s) => s.toFixed(1) + "s";
 
-let lib, cs, tl, tab = "steps", sel = 0, pick = null, t = 0, playing = false, isDirty = false;
+let act = null, quickWith = false;
+let lib, cs, tl, tab = "quick", sel = 0, pick = null, t = 0, playing = false, isDirty = false;
 const g = $("#cv").getContext("2d"); g.scale(2, 2);
 const status = (m) => ($("#status").textContent = m);
 const dirty = (v = true) => { isDirty = v; status(v ? "ยังไม่ได้บันทึก" : "บันทึกแล้ว"); $("#back").textContent = v ? "ปิดโดยไม่บันทึก" : "ปิด"; if (v) commit(); };
@@ -90,13 +99,99 @@ function stepBody(s, i) {
   return out.join("");
 }
 
+const ICON = { move: "🚶", jump: "🦘", face: "👀", say: "💬", emote: "❗", show: "✨", hide: "🫥", wait: "⏳", shake: "💥", fade: "🌗", flash: "⚡", camera: "📷", sfx: "🔊", pose: "🎭", weather: "☁️", tint: "🎨", burst: "💫" };
+const DIRTH = { down: "ลง", left: "ซ้าย", right: "ขวา", up: "ขึ้น" };
+function summary(s) {
+  const who = cs.actors.find((a) => a.id === s.actor)?.name || "", r = (v) => Math.round(v);
+  switch (s.type) {
+    case "move": return `${who} ${s.run ? "วิ่ง" : "เดิน"}ไป (${r(s.x)}, ${r(s.y)})`;
+    case "say": return `${who ? who + ": " : ""}${s.text || ""}`;
+    case "jump": return `${who} กระโดด`; case "emote": return `${who} ${s.kind}`; case "face": return `${who} หัน${DIRTH[s.dir] || ""}`;
+    case "show": return `${who} โผล่`; case "hide": return `${who} หายไป`; case "wait": return `รอ ${s.dur || 0} วิ`;
+    case "shake": return "จอสั่น"; case "flash": return "แฟลช"; case "fade": return s.to === "black" ? "เฟดเป็นสีดำ" : "เฟดให้สว่าง";
+    case "camera": return s.actor ? `กล้องตาม ${who}` : `กล้องซูม ${s.zoom || 1}x`;
+    case "weather": return `เอฟเฟกต์: ${s.kind}`; case "tint": return "โทนสีฉาก"; case "burst": return `${who} เอฟเฟกต์ ${s.kind}`;
+    default: return `${LABEL[s.type]} ${who}`;
+  }
+}
+
+function quickHtml() {
+  const A = cs.actors.find((a) => a.id === act) || cs.actors[0], ai = cs.actors.indexOf(A), q = (k, l) => `<button data-qa="${k}">${l}</button>`;
+  return `<div class="qh">① เลือกตัวละคร <span style="color:var(--dim);font-weight:400">(หรือคลิกตัวละครบนฉาก)</span></div>
+    <div class="chips">${cs.actors.map((a) => `<button class="chip ${a === A ? "on" : ""}" data-act="${a.id}"><i style="background:${a.kind === "prop" ? "#8a8fa8" : a.color || "#3b7ddd"}"></i>${esc(a.name)}</button>`).join("")}${q("addchar", "+ ตัวละคร")}${q("addprop", "+ พร็อพ")}</div>
+    ${A ? inp("actor", ai, A, "name", "ชื่อของตัวที่เลือก") : ""}
+    <div class="qh">② สั่งให้ทำอะไร <span style="color:var(--dim);font-weight:400">(ต่อท้ายฉากอัตโนมัติ)</span></div>
+    <div class="say"><input id="qsay" placeholder="พิมพ์บทพูด แล้วกด Enter" aria-label="บทพูด">${q("say", "💬 พูด")}</div>
+    <div class="big">${q("walk", "🚶 เดินไป… (คลิกฉาก)")}${q("run", "🏃 วิ่งไป… (คลิกฉาก)")}${q("jump", "🦘 กระโดด")}${q("surprise", "❗ ตกใจ")}${q("ask", "❓ สงสัย")}${q("follow", "📷 กล้องตามตัวนี้")}</div>
+    <div class="faces"><span style="align-self:center;color:var(--dim)">หัน</span>${q("face:down", "⬇")}${q("face:left", "⬅")}${q("face:right", "➡")}${q("face:up", "⬆")}</div>
+    <div class="qh">③ เอฟเฟกต์ทั้งฉาก</div>
+    <div class="big">${q("shake", "💥 จอสั่น")}${q("flash", "⚡ แฟลช")}${q("fadeout", "🌑 เฟดเป็นดำ")}${q("fadein", "🌅 เฟดให้สว่าง")}${q("wx:rain", "🌧 ฝน")}${q("wx:snow", "❄️ หิมะ")}${q("wx:leaves", "🍂 ใบไม้ปลิว")}${q("wx:none", "☀️ ปิดเอฟเฟกต์")}</div>
+    <button class="sync ${quickWith ? "on" : ""}" data-qa="with">⏱ ขั้นต่อไปให้เกิด “พร้อมกัน” กับขั้นก่อนหน้า ${quickWith ? "(เปิดอยู่)" : ""}</button>
+    <details><summary>พิมพ์ทั้งฉากเป็นข้อความ (เร็วสุด)</summary>
+      <textarea id="qscript" rows="8" placeholder="เรน: สวัสดีทุกคน&#10;เดิน เรน 60,70&#10;ลุงสม: ระวังนะ&#10;+ ตกใจ ลุงสม&#10;สั่น"></textarea>${q("script", "เพิ่มลงฉาก")}
+      <p class="note">บรรทัดละหนึ่งอย่าง ชื่อที่ยังไม่มีจะสร้างตัวละครให้เอง<br>ชื่อ: ข้อความ = พูด<br>เดิน/วิ่ง ชื่อ x,y · กระโดด ชื่อ · ตกใจ ชื่อ · สงสัย ชื่อ<br>สั่น · แฟลช · มืด · สว่าง · รอ 2<br>ขึ้นต้นบรรทัดด้วย + = ทำพร้อมบรรทัดก่อนหน้า</p></details>`;
+}
+
+function addActor(prop, name, quiet) {
+  const n = cs.actors.length, cols = ["#e0707a", "#e0b84a", "#5fb36f", "#a47be0", "#4bb7c9", "#d98a4a"], id = "a" + Math.random().toString(36).slice(2, 7);
+  const a = prop ? { id, name: name || "พร็อพ " + (n + 1), kind: "prop", emoji: "🪨", x: 50, y: 75, size: 80 }
+    : { id, name: name || "ตัวละคร " + (n + 1), kind: "char", color: cols[n % cols.length], x: 15 + ((n * 23) % 70), y: 72, dir: n % 2 ? "left" : "right", size: 64 };
+  cs.actors.push(a); act = id; if (!quiet) { dirty(); rebuild(); renderSide(); } return a;
+}
+function addStep(step, quiet) {
+  const b = { ...step }; if (quickWith && cs.steps.length) b.with = true; quickWith = false;
+  cs.steps.push(b); sel = cs.steps.length - 1; if (b.type === "move") autoDur(sel);
+  if (quiet) return; dirty(); rebuild(); playFrom(sel); renderSide();
+}
+function playFrom(i) { const ev = tl.evs.find((e) => e._i === i); t = Math.max(0, (ev?.start ?? 0) - 0.3); playing = true; }
+function quick(q) {
+  const [k, v] = q.split(":"), A = cs.actors.find((a) => a.id === act) || cs.actors[0], needA = ["walk", "run", "say", "jump", "surprise", "ask", "face", "follow"].includes(k);
+  if (needA && !A) return status("เพิ่มตัวละครก่อน");
+  const id = A?.id;
+  if (k === "addchar" || k === "addprop") return addActor(k === "addprop");
+  if (k === "with") { quickWith = !quickWith; return renderSide(); }
+  if (k === "walk" || k === "run") { pick = { s: "quick", run: k === "run" }; $("#cv").classList.add("pick"); $("#hint").style.display = "block"; return; }
+  if (k === "say") { const el = $("#qsay"), text = el.value.trim(); if (!text) return el.focus(); return addStep({ type: "say", actor: id, text }); }
+  if (k === "script") return runScript();
+  const M = {
+    jump: { type: "jump", actor: id, h: 44, dur: 0.7 }, surprise: { type: "emote", actor: id, kind: "!", dur: 1.1 }, ask: { type: "emote", actor: id, kind: "?", dur: 1.1 },
+    face: { type: "face", actor: id, dir: v }, follow: { type: "camera", actor: id, zoom: 1.4, dur: 1.2 }, shake: { type: "shake", power: 5, dur: 1 }, flash: { type: "flash", dur: 0.4 },
+    fadeout: { type: "fade", to: "black", dur: 1 }, fadein: { type: "fade", to: "clear", dur: 1 }, wx: { type: "weather", kind: v, power: 1 },
+  };
+  if (M[k]) addStep(M[k]);
+}
+function runScript() {
+  const lines = $("#qscript").value.split("\n").map((l) => l.trim()).filter(Boolean); if (!lines.length) return;
+  const AN = (n) => cs.actors.find((a) => a.name.trim().toLowerCase() === n.trim().toLowerCase()) || addActor(false, n.trim(), true);
+  const R = [
+    [/^(เดิน|วิ่ง)\s+(.+?)\s+(-?\d+)\s*[,，]\s*(-?\d+)$/, (m) => ({ type: "move", actor: AN(m[2]).id, x: +m[3], y: +m[4], run: m[1] === "วิ่ง" })],
+    [/^กระโดด\s+(.+)$/, (m) => ({ type: "jump", actor: AN(m[1]).id, h: 44, dur: 0.7 })],
+    [/^ตกใจ\s+(.+)$/, (m) => ({ type: "emote", actor: AN(m[1]).id, kind: "!", dur: 1.1 })],
+    [/^สงสัย\s+(.+)$/, (m) => ({ type: "emote", actor: AN(m[1]).id, kind: "?", dur: 1.1 })],
+    [/^สั่น$/, () => ({ type: "shake", power: 5, dur: 1 })], [/^แฟลช$/, () => ({ type: "flash", dur: 0.4 })],
+    [/^มืด$/, () => ({ type: "fade", to: "black", dur: 1 })], [/^สว่าง$/, () => ({ type: "fade", to: "clear", dur: 1 })],
+    [/^รอ\s*(\d+(?:\.\d+)?)?$/, (m) => ({ type: "wait", dur: +m[1] || 1 })],
+    [/^(.+?)\s*[:：]\s*(.+)$/, (m) => ({ type: "say", actor: AN(m[1]).id, text: m[2] })],
+  ];
+  const first = cs.steps.length; let bad = 0;
+  for (let l of lines) {
+    const w = l.startsWith("+"); if (w) l = l.slice(1).trim();
+    const hit = R.map(([re, f]) => { const m = l.match(re); return m && f(m); }).find(Boolean);
+    if (!hit) { bad++; continue; }
+    if (w && cs.steps.length) quickWith = true; addStep(hit, true);
+  }
+  $("#qscript").value = ""; dirty(); rebuild(); playFrom(first); renderSide();
+  status(`เพิ่ม ${cs.steps.length - first} ขั้นตอน${bad ? ` (ข้าม ${bad} บรรทัดที่อ่านไม่ออก)` : ""}`);
+}
+
 function renderSide() {
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
   const side = $("#side"), starts = Object.fromEntries(tl.evs.map((e) => [e._i, e.start]));
-  if (tab === "steps") {
-    side.innerHTML = cs.steps.map((s, i) => {
+  if (tab === "quick") side.innerHTML = quickHtml();
+  else if (tab === "steps") {
+    side.innerHTML = `<p class="note" style="margin:0 0 8px">คลิกขั้นตอนเพื่อแก้รายละเอียด · อยากเพิ่มง่าย ๆ ใช้แท็บ “เริ่มเลย”</p>` + cs.steps.map((s, i) => {
       const who = cs.actors.find((a) => a.id === s.actor)?.name || "", snip = s.type === "say" ? s.text : who;
-      return `<div class="st ${i === sel ? "open" : ""}" data-i="${i}"><div class="sh"><span class="tm">${fmt(starts[i] ?? 0)}</span><b>${LABEL[s.type]}</b><em>${esc(snip)}</em>
+      return `<div class="st ${i === sel ? "open" : ""}" data-i="${i}"><div class="sh"><span class="tm">${fmt(starts[i] ?? 0)}</span><b title="${LABEL[s.type]}">${ICON[s.type] || "•"}</b><em>${esc(summary(s))}</em>
         <span class="mv"><button data-mv="-1" title="เลื่อนขึ้น">↑</button><button data-mv="1" title="เลื่อนลง">↓</button><button data-dup title="ทำซ้ำ">⧉</button><button data-del title="ลบ">✕</button></span></div>
         ${i === sel ? `<div class="body">${stepBody(s, i)}</div>` : ""}</div>`;
     }).join("") + `<div class="add">${Object.entries(LABEL).map(([k, l]) => `<button data-add="${k}">+ ${l}</button>`).join("")}</div>`;
@@ -130,6 +225,8 @@ $("#side").addEventListener("input", (e) => {
 $("#side").addEventListener("change", (e) => { if (e.target.dataset.s === "actor" || e.target.dataset.k === "kind" || e.target.dataset.k === "with") { rebuild(); renderSide(); } });
 $("#side").addEventListener("click", (e) => {
   const b = e.target.closest("button"), row = e.target.closest(".st"), d = b?.dataset;
+  if (d?.qa) return quick(d.qa);
+  if (d?.act) { act = d.act; return renderSide(); }
   if (d?.add) { const prev = cs.steps[sel] || cs.steps.at(-1); cs.steps.splice(sel + 1, 0, { type: d.add, actor: d.add === "camera" ? "" : prev?.actor || cs.actors[0]?.id, ...DEF[d.add] }); sel++; }
   else if (d?.addactor) cs.actors.push({ id: "a" + Math.random().toString(36).slice(2, 7), name: d.addactor === "prop" ? "หิน" : "ตัวละคร " + (cs.actors.length + 1), kind: d.addactor, emoji: "🪨", color: "#c2703d", x: 50, y: 70, dir: "down", size: d.addactor === "prop" ? 80 : 64 });
   else if (d?.delactor) cs.actors.splice(+d.delactor, 1);
@@ -142,11 +239,13 @@ $("#side").addEventListener("click", (e) => {
   else return;
   dirty(); rebuild(); renderSide();
 });
+$("#side").addEventListener("keydown", (e) => { if (e.target.id === "qsay" && e.key === "Enter") { e.preventDefault(); quick("say"); } });
 document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => { tab = b.dataset.tab; renderSide(); }));
 
 $("#cv").addEventListener("click", (e) => {
   if (!pick) return;
   const r = e.target.getBoundingClientRect(), x = Math.round((e.clientX - r.left) / r.width * 100), y = Math.round((e.clientY - r.top) / r.height * 100);
+  if (pick.s === "quick") { const run = pick.run; pick = null; $("#cv").classList.remove("pick"); $("#hint").style.display = "none"; return addStep({ type: "move", actor: act || cs.actors[0]?.id, x, y, run }); }
   if (pick.s === "step") { const st = cs.steps[pick.i]; st.x = x; st.y = y; autoDur(pick.i); } else Object.assign(cs.actors[pick.i], { x, y });
   pick = null; $("#cv").classList.remove("pick"); $("#hint").style.display = "none"; dirty(); rebuild(); renderSide();
 });
@@ -176,7 +275,7 @@ const lp = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r
 cv.addEventListener("pointerdown", (e) => {
   if (pick) return; const [lx, ly] = lp(e);
   const hit = evalAt(cs, tl.evs, t).actors.filter((q) => q.vis).sort((a, b) => b.y - a.y).find((q) => { const sz = q.a.size || 64, px = q.x * W / 100, py = q.y * H / 100 - q.z; return Math.abs(lx - px) < sz / 2 && ly <= py + 8 && ly >= py - sz; });
-  if (!hit) return; const s = cs.steps[sel];
+  if (!hit) return; act = hit.a.id; if (tab === "quick") renderSide(); const s = cs.steps[sel];
   if (s && ["move", "show"].includes(s.type) && s.actor === hit.a.id) drag = { m: "step" };
   else if (t < 0.05) drag = { m: "actor", a: hit.a };
   else return status("ลากได้เมื่อเลือกขั้นตอนเดิน/โผล่ของตัวละครนั้น หรือเลื่อนไทม์ไลน์ไปที่ 0");
@@ -207,10 +306,13 @@ $("#play").onclick = async () => { if (isDirty && !(await save())) return; playC
 let last = performance.now();
 (function frame(now) {
   const dt = (now - last) / 1000; last = now;
+  if (!cs || !tl) return requestAnimationFrame(frame);
   if (playing) { const p = t; t += dt; if (t >= tl.total) { t = tl.total; playing = false; } sfxTick(tl.evs, p, t); }
   $("#pp").textContent = playing ? "หยุด" : "เล่น"; if (document.activeElement !== $("#sc")) $("#sc").value = t;
   $("#tm").textContent = `${t.toFixed(1)} / ${tl.total.toFixed(1)}s`;
-  draw(g, cs, evalAt(cs, tl.evs, t), t);
+  const S = evalAt(cs, tl.evs, t); draw(g, cs, S, t);
+  const ag = S.actors.find((q) => q.a.id === act && q.vis);
+  if (ag) { const X = ag.x * W / 100, Y = ag.y * H / 100 - ag.z - (ag.a.size || 64) - 20 + Math.sin(performance.now() / 220) * 2; g.fillStyle = "#ffd76a"; g.strokeStyle = "#1b1630"; g.lineWidth = 2; g.beginPath(); g.moveTo(X - 7, Y - 8); g.lineTo(X + 7, Y - 8); g.lineTo(X, Y + 2); g.closePath(); g.stroke(); g.fill(); }
   const s = cs.steps[sel];
   if (s && FIELDS[s.type]?.includes("xy") && s.x != null) {
     const X = s.x * W / 100, Y = s.y * H / 100; g.save(); g.strokeStyle = "#ffd76a"; g.lineWidth = 2; g.setLineDash([6, 4]);
@@ -224,6 +326,6 @@ OBR.onReady(async () => {
   lib = (await getLib()) || [];
   cs = structuredClone(lib.find((c) => c.id === new URLSearchParams(location.search).get("id")));
   if (!cs) return OBR.modal.close(EDITOR);
-  $("#nm").value = cs.name; rebuild(); renderSide(); snap(); dirty(false); status("");
+  $("#nm").value = cs.name; act = cs.actors[0]?.id; rebuild(); renderSide(); snap(); dirty(false); status("");
 });
 </script></body></html>

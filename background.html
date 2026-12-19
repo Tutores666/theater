@@ -1,13 +1,105 @@
 <!doctype html><meta charset="utf-8">
 <script type="module">
-import { OBR, CH, PLAYER, ZONE, ONLOAD, playCs } from "./shared.js";
+import { OBR, CH, PLAYER, LIVE, REC, ZONE, ONLOAD, NOW, READY, ENTER, playCs, getLib, setLib, uid, simplify, sampleTrack, sayDur, evDur } from "./shared.js";
 
 OBR.onReady(async () => {
+  const isGM = (await OBR.player.getRole()) === "GM";
+  const nameOf = (it) => it.name || it.text?.plainText || "โทเคน " + it.id.slice(0, 4);
+  let rec = null, drv = null;
+
+  // ---- record: capture real token movement on the map (GM only) ----
+  async function recStart(ids) {
+    const items = await OBR.scene.items.getItems(ids); if (!items.length) return;
+    rec = { start: Date.now(), tokens: items.map((i) => ({ id: i.id, name: nameOf(i) })), events: [],
+      track: Object.fromEntries(items.map((i) => [i.id, [[0, Math.round(i.position.x), Math.round(i.position.y)]]])) };
+    rec.unsub = OBR.scene.items.onChange((its) => {
+      const t = +((Date.now() - rec.start) / 1000).toFixed(2);
+      for (const it of its) { const tr = rec.track[it.id]; if (!tr) continue; const l = tr[tr.length - 1]; if (Math.hypot(it.position.x - l[1], it.position.y - l[2]) > 0.5) tr.push([t, Math.round(it.position.x), Math.round(it.position.y)]); }
+    });
+    await OBR.player.setMetadata({ [REC]: { on: true, start: rec.start, tokens: rec.tokens.map((t) => t.name) } });
+  }
+  async function recStop(name) {
+    if (!rec) return; rec.unsub?.();
+    const t = +((Date.now() - rec.start) / 1000).toFixed(2), items = await OBR.scene.items.getItems(rec.tokens.map((x) => x.id));
+    items.forEach((it) => rec.track[it.id].push([t, Math.round(it.position.x), Math.round(it.position.y)]));
+    for (const id in rec.track) rec.track[id] = simplify(rec.track[id]);
+    const events = rec.events.sort((a, b) => a.t - b.t), end = Math.max(t, ...events.map((e) => e.t + evDur(e)));
+    const cs = { id: uid(), type: "live", name: name || "ฉากแมพ", tokens: rec.tokens, track: rec.track, events, duration: +(end + 0.8).toFixed(1), restore: false };
+    const next = [...((await getLib()) || []), cs]; rec = null;
+    if (JSON.stringify(next).length > 15500) return OBR.player.setMetadata({ [REC]: { on: false, error: "พื้นที่เก็บของห้องเต็ม ลบฉากเก่าก่อน" } });
+    await setLib(next); await OBR.player.setMetadata({ [REC]: { on: false, saved: cs.name } });
+  }
+  async function recCancel() { rec?.unsub?.(); rec = null; await OBR.player.setMetadata({ [REC]: { on: false } }); }
+
+  // ---- drive: move the real tokens along the recorded paths (GM only) ----
+  async function drive(cs, goAt) {
+    stopDrive(false);
+    const ids = cs.tokens.map((x) => x.id), items = await OBR.scene.items.getItems(ids), orig = {};
+    items.forEach((i) => (orig[i.id] = [i.position.x, i.position.y]));
+    const apply = (pos) => OBR.scene.items.updateItems(ids, (its) => { for (const it of its) { const p = pos[it.id]; if (p) it.position = { x: p[0], y: p[1] }; } });
+    let busy = false;
+    drv = { orig, apply, cs, timer: setInterval(async () => {
+      if (busy) return; const t = (Date.now() - goAt) / 1000; if (t < 0) return; busy = true;
+      try {
+        const done = t >= cs.duration, pos = {}; for (const id of ids) pos[id] = sampleTrack(cs.track[id], Math.min(t, cs.duration));
+        await apply(pos);
+        if (done) { clearInterval(drv.timer); if (cs.restore) await apply(orig); drv = null; }
+      } catch {} finally { busy = false; }
+    }, 70) };
+  }
+  function stopDrive(restore) { if (!drv) return; clearInterval(drv.timer); if (restore && drv.cs.restore) drv.apply(drv.orig).catch(() => {}); drv = null; }
+
+  // ---- open the full-screen player / map overlay; `at` is the shared start time ----
+  const shown = new Set();
+  async function openPlay(id, at) {
+    shown.add(at); await OBR.modal.close(PLAYER);
+    await OBR.modal.open({ id: PLAYER, url: `/player.html?id=${encodeURIComponent(id)}&at=${at}`, fullScreen: true, hideBackdrop: true, hidePaper: true });
+  }
+  async function openLive(id, at) {
+    shown.add(at); await OBR.modal.close(LIVE);
+    await OBR.modal.open({ id: LIVE, url: `/live.html?id=${encodeURIComponent(id)}&go=${at}`, fullScreen: true, hideBackdrop: true, hidePaper: true, disablePointerEvents: true });
+  }
+  const note = (m) => { try { OBR.notification.show(m); } catch {} };
+
+  // ---- late joiners: if something is already playing, join it mid-way ----
+  async function catchUp() {
+    if (isGM) return false;
+    const n = (await OBR.room.getMetadata())[NOW];
+    if (!n || shown.has(n.at) || Date.now() >= n.end - 800) return false;
+    const cs = ((await getLib()) || []).find((c) => c.id === n.id); if (!cs) return false;
+    cs.type === "live" ? openLive(n.id, n.at) : openPlay(n.id, n.at); return true;
+  }
+  // ---- per-player cutscene when a player enters the map (plays only on their own screen) ----
+  async function onEnter() {
+    if (isGM) return;
+    const o = (await OBR.scene.getMetadata())[ENTER]; if (!o?.cs) return;
+    const key = "cutscene-theater/enter/" + o.cs;
+    try { if (o.mode !== "every" && localStorage.getItem(key) === String(o.rev)) return; localStorage.setItem(key, String(o.rev)); } catch {}
+    openPlay(o.cs, Date.now() + 600);
+  }
+  const sceneReady = async (ready) => { OBR.player.setMetadata({ [READY]: !!ready }); if (ready && !(await catchUp())) await onEnter(); };
+  OBR.scene.onReadyChange(sceneReady);
+  sceneReady(await OBR.scene.isReady());
+
+  // ---- GM: wait until every player has loaded the map, then play ----
+  async function playWait(id) {
+    note("รอผู้เล่นโหลดแมพ…"); const t0 = Date.now();
+    while (Date.now() - t0 < 45000) { const ps = await OBR.party.getPlayers(); if (ps.every((p) => p.metadata?.[READY])) break; await new Promise((r) => setTimeout(r, 700)); }
+    playCs(id);
+  }
+
   OBR.broadcast.onMessage(CH, async ({ data }) => {
-    if (data.type === "play") {
-      await OBR.modal.close(PLAYER);
-      await OBR.modal.open({ id: PLAYER, url: `/player.html?id=${encodeURIComponent(data.id)}`, fullScreen: true, hideBackdrop: true, hidePaper: true });
-    } else if (data.type === "stop") await OBR.modal.close(PLAYER);
+    if (data.type === "play") openPlay(data.id, data.at || Date.now());
+    else if (data.type === "live") {
+      const at = data.at || data.goAt; await openLive(data.id, at);
+      if (isGM) { const cs = ((await getLib()) || []).find((c) => c.id === data.id); if (cs) drive(cs, at); }
+    } else if (data.type === "stop") {
+      await OBR.modal.close(PLAYER); await OBR.modal.close(LIVE);
+      if (isGM) { stopDrive(true); OBR.room.setMetadata({ [NOW]: undefined }); }
+    } else if (isGM && data.type === "playwait") playWait(data.id); else if (isGM && data.type === "rec:start") recStart(data.ids);
+    else if (isGM && data.type === "rec:event" && rec) rec.events.push(data.ev);
+    else if (isGM && data.type === "rec:stop") recStop(data.name);
+    else if (isGM && data.type === "rec:cancel") recCancel();
   });
 
   // ---- automation: runs on the GM's client only ----
